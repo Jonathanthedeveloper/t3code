@@ -14,12 +14,14 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
+import { T3UIKit } from "app-t3uikit";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
   addPastedTextAttachment,
   clearDraftAttachments,
   draftImportsPending,
+  pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -139,6 +141,36 @@ it("uploads a picked attachment once, after its environment has reconnected", ()
   atoms.set(config, serverConfig);
   atoms.set(phase, "connected");
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("leaves room for a queued edit's kept attachments when picking photos", async () => {
+  const { environmentId } = environment("picker", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const key = "picker-draft";
+  const photo = (id: string) => ({
+    kind: "image" as const,
+    path: `composer-attachments/${id}.png`,
+    name: `${id}.png`,
+    mimeType: "image/png",
+    sizeBytes: 1,
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  });
+  const pickMedia = vi.fn(async () => {
+    // A paste lands while the system picker is open.
+    restoreDraftAttachments(key, environmentId, [{ ...photo("pasted"), id: "pasted" }]);
+    return { attachments: [photo("first"), photo("second")], failedNames: [] };
+  });
+  vi.mocked(T3UIKit).mockImplementation(function () {
+    return { pickMedia };
+  } as never);
+
+  await pickDraftAttachments({ key, environmentId, source: "media", existingCount: 98 });
+
+  expect(pickMedia).toHaveBeenCalledWith(expect.objectContaining({ selectionLimit: 2 }));
+  expect(readDraftAttachments(key).map(({ name }) => name)).toEqual(["pasted.png", "first.png"]);
 });
 
 it("sends a folded paste as pasted text, and a picked file without a source", async () => {
